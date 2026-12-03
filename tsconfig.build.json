@@ -3,6 +3,8 @@
   "include": ["dist/src"],
   "exclude": [],
   "compilerOptions": {
+    "module": "Node16",
+    "moduleResolution": "Node16",
     "rootDir": "./dist/src",
     "paths": {
       "gmt-typescript-sdk/*": ["./dist/src/*"],

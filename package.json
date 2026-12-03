@@ -1,6 +1,6 @@
 {
   "name": "gmt-typescript-sdk",
-  "version": "0.37.5",
+  "version": "0.37.6",
   "description": "The official TypeScript library for the Gmt API",
   "author": "Gmt <contact@example.com>",
   "types": "dist/index.d.ts",
@@ -15,21 +15,21 @@
   "publishConfig": {
     "access": "public"
   },
-  "dependencies": {},
   "devDependencies": {
-    "@types/node": "20.19.25",
-    "typescript": "5.8.3"
+    "@types/node": "26.6.11",
+    "@typescript/typescript6": "6.0.2",
+    "typescript": "7.0.2"
   },
   "overrides": {
-    "minimatch": "^9.0.5"
+    "minimatch": "^11.0.10"
   },
   "pnpm": {
     "overrides": {
-      "minimatch": "^9.0.5"
+      "minimatch": "^11.0.10"
     }
   },
   "resolutions": {
-    "minimatch": "^9.0.5"
+    "minimatch": "^11.0.10"
   },
   "exports": {
     ".": {
@@ -49,6 +49,7 @@
   },
   "scripts": {
     "build": "sh scripts/build",
+    "typecheck": "node ./node_modules/typescript/bin/tsc --noEmit",
     "prepare": "test -f dist/index.mjs || npm run build"
   }
 }

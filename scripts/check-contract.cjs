@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
+const ts = require('@typescript/typescript6')
 
 const { models, purchaseFields } = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 for (const { file, model, fields } of models) {

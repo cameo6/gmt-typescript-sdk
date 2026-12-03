@@ -5,9 +5,9 @@ mkdir dist
 cp -R src dist/src
 cp README.md LICENSE dist/
 node scripts/utils/make-dist-package-json.cjs > dist/package.json
-./node_modules/.bin/tsc -p tsconfig.build.json
+node ./node_modules/typescript/bin/tsc -p tsconfig.build.json
 node scripts/stage-esm.cjs
-./node_modules/.bin/tsc -p tsconfig.esm.json
+node ./node_modules/typescript/bin/tsc -p tsconfig.esm.json
 node scripts/utils/fix-index-exports.cjs
 cp tsconfig.dist-src.json dist/src/tsconfig.json
 node scripts/utils/postprocess-files.cjs
