@@ -4,7 +4,7 @@ set -eu
 repo=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
 cd "$repo"
 artifacts="${1:-$repo/artifacts}"
-work=$(mktemp -d)
+work=$(mktemp -d "${TMPDIR:-/tmp}/gmt-sdk-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work/build" "$work/compat"
 

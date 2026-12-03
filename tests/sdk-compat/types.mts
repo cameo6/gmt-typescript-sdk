@@ -34,9 +34,9 @@ export async function purchaseResponseTypes(client: Gmt) {
     include: 'code_request',
   })
   const purchase = result.items[0]
-  const brand: string | null | undefined = purchase.code_page?.brand_name
+  const brand: string | null | undefined = purchase?.code_page?.brand_name
   const status: 'not_requested' | 'pending' | 'success' | 'failed' | undefined =
-    purchase.code_request?.status
+    purchase?.code_request?.status
   return { brand, status }
 }
 

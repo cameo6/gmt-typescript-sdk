@@ -6,6 +6,7 @@ codegen.log
 Brewfile.lock.json
 dist
 dist-deno
+/esm-src/
 /*.tgz
 .idea/
 .eslintcache

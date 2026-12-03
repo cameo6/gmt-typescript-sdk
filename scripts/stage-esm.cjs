@@ -1,6 +1,6 @@
 const fs = require('node:fs')
 const path = require('node:path')
-const ts = require('typescript')
+const ts = require('@typescript/typescript6')
 
 const root = path.resolve('dist/src')
 const target = path.resolve('esm-src')

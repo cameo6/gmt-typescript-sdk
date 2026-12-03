@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.37.6
+
+- Update development dependencies and the TypeScript build configuration.
+
 ## 0.37.5
 
 - Return a readable binary response from bulk archive downloads.
