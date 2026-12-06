@@ -1,5 +1,4 @@
 {
-    "openapi": "3.0.3",
     "info": {
         "title": "Get My TG API",
         "description": "API for purchasing and managing Telegram accounts.\n\n## Authentication\n\nProtected endpoints accept **either** credential (OR, not both required):\n\n- **`x-api-key`** — API key from the Telegram bot (`/profile` → API keys)\n- **`Authorization: Bearer <jwt>`** — JWT from `POST /v1/web-auth/login` or `POST /v1/web-auth/registration` (web app / mini-app)\n\nPublic endpoints (service health, `GET /v1/accounts/countries`) do not require authentication.",
@@ -1503,6 +1502,7 @@
             "description": "Webhook testing and documentation.\n\n## Webhook Payload Types\n\nWhen you provide `callback_url` in `POST /purchases/:id/request-code`, your endpoint will receive one of the following payloads:\n\n- **WebhookSuccessPayload** — sent when verification code is successfully retrieved\n- **WebhookFailedPayload** — sent when code retrieval fails after all retry attempts\n\nWhen you provide `callback_url` in `POST /purchases/bulk`, your endpoint will receive:\n\n- **WebhookBulkReadyPayload** — sent when bulk archive is ready\n\nSee the **Models** section below for detailed payload structure.\n\n## Requirements\n\n- Your endpoint **must return HTTP 200** to acknowledge receipt\n- Response timeout: **5 seconds**\n- Failed deliveries are retried up to **3 times** (immediately, after 10s, after 30s)\n\n## Testing\n\nUse `POST /v1/webhooks/test` to verify your endpoint. Get a temporary test URL at https://webhook.site"
         }
     ],
+    "openapi": "3.0.3",
     "paths": {
         "/v1/service/health": {
             "get": {
@@ -8757,7 +8757,7 @@
             },
             "post": {
                 "summary": "Create new purchase",
-                "description": "Creates a new purchase for specified country. Deducts balance immediately and returns purchase with `PENDING` status.\n\n**Purchase Creation Process**\n1. Validates country availability and user balance.\n2. Reserves account from provider.\n3. Atomically deducts balance and creates purchase record.\n4. Returns purchase in `PENDING` status.\n\n**Next steps.** Call `POST /purchases/:id/request-code` to retrieve login credentials.\n\n**Country availability.** Accounts may become unavailable between checking `/accounts` and creating purchase. Always handle availability errors gracefully.\n\n**Unknown issue outcome.** A provider timeout, network failure or ambiguous response returns `409 PURCHASE_OUTCOME_UNKNOWN`, with or without `Idempotency-Key`. No purchase is charged for an unconfirmed issue. Contact support to confirm the result before retrying without a key. With a key, retry only with that same key. The header remains optional: requests without a key or with different keys are independent and can run concurrently. A confirmed late account is compensated rather than charged as a late purchase.",
+                "description": "Creates a new purchase for specified country. Deducts balance immediately and returns purchase with `PENDING` status.\n\n**Purchase Creation Process**\n1. Validates country availability and user balance.\n2. Reserves account from provider.\n3. Atomically deducts balance and creates purchase record.\n4. Returns purchase in `PENDING` status.\n\n**Next steps.** Call `POST /purchases/:id/request-code` to retrieve login credentials.\n\n**Country availability.** Accounts may become unavailable between checking `/accounts` and creating purchase. Always handle availability errors gracefully.\n\n**Unknown issue outcome.** A provider timeout, network failure or ambiguous response returns `409 PURCHASE_OUTCOME_UNKNOWN`, with or without `Idempotency-Key`. No purchase is charged for an unconfirmed issue. Contact support to confirm the result before retrying without a key. With a key, retry only with that same key. The header remains optional: requests without a key or with different keys are independent and can run concurrently. A confirmed late account is compensated rather than charged as a late purchase.\n\n**Definitive refusals.** Unavailable stock returns `404 RESOURCE_NOT_FOUND`. A provider limit returns `503 SERVICE_UNAVAILABLE` with `details[].metadata.provider_reason=PURCHASE_PROVIDER_RATE_LIMITED` and may include `Retry-After` for an unkeyed attempt. A saved failure is final for its `Idempotency-Key`, omits `Retry-After`, and returns `x-should-retry: false`. Use a new key for a new purchase only after confirming that no account was issued. The API's own `429 RATE_LIMITED` still allows retrying with the same key.",
                 "tags": [
                     "Purchases"
                 ],
@@ -9119,6 +9119,26 @@
                                     ]
                                 }
                             }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            }
                         }
                     },
                     "401": {
@@ -9315,6 +9335,26 @@
                                     "additionalProperties": false
                                 }
                             }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            }
                         }
                     },
                     "409": {
@@ -9361,6 +9401,26 @@
                                         "status"
                                     ],
                                     "additionalProperties": false
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
                                 }
                             }
                         }
@@ -9424,10 +9484,107 @@
                         }
                     },
                     "500": {
-                        "$ref": "#/components/responses/Internal"
+                        "description": "Internal server error",
+                        "x-gmt-route-examples": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorInternal"
+                                },
+                                "examples": {
+                                    "default": {
+                                        "value": {
+                                            "code": 500,
+                                            "message": "Internal server error",
+                                            "status": "INTERNAL",
+                                            "details": [
+                                                {
+                                                    "reason": "INTERNAL_ERROR",
+                                                    "domain": "getmytg.api"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            }
+                        }
                     },
                     "503": {
-                        "$ref": "#/components/responses/Unavailable"
+                        "description": "Service unavailable",
+                        "x-gmt-route-examples": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorUnavailable"
+                                },
+                                "examples": {
+                                    "default": {
+                                        "value": {
+                                            "code": 503,
+                                            "message": "Account provider rate limit reached.",
+                                            "status": "UNAVAILABLE",
+                                            "details": [
+                                                {
+                                                    "reason": "SERVICE_UNAVAILABLE",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "provider_reason": "PURCHASE_PROVIDER_RATE_LIMITED",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            },
+                            "Retry-After": {
+                                "description": "Seconds before another unkeyed attempt, when the provider specifies a delay.",
+                                "schema": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                }
+                            }
+                        }
                     }
                 },
                 "parameters": [
