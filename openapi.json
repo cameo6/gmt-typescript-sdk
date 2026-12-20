@@ -1,8 +1,7 @@
 {
-    "openapi": "3.0.3",
     "info": {
         "title": "Get My TG API",
-        "description": "API for purchasing and managing Telegram accounts.\n\n## Authentication\n\nProtected endpoints accept **either** credential (OR, not both required):\n\n- **`x-api-key`** — API key from the Telegram bot (`/profile` → API keys)\n- **`Authorization: Bearer <jwt>`** — JWT from `POST /v1/web-auth/login` or `POST /v1/web-auth/registration` (web app / mini-app)\n\nPublic endpoints (service health, `GET /v1/accounts/countries`) do not require authentication.",
+        "description": "API for purchasing and managing Telegram accounts.\n\n## Authentication\n\nSend either `x-api-key` from the Telegram bot or `Authorization: Bearer <jwt>` from an active web session. A non-empty API key takes precedence. An invalid key does not fall back to a JWT in the same request.\n\nHealth, server time, the base-price country list and both purchase-by-hash operations do not require credential headers. A purchase hash grants access to the purchase. Treat it as a secret.\n\n**Errors.** `code` is the HTTP status code. `status` is an error category, such as `ALREADY_EXISTS` for some 409 responses. Look at `details[].reason` for the specific error and `fieldViolations` for invalid input. Metadata values are strings. On 429, wait the number of seconds in `Retry-After`. The `api_key` scope indicates a key quota. Catalog and purchase scopes limit concurrent requests. HTTP 503 can indicate a temporary admission or service failure and may not include `Retry-After`.",
         "version": "1.1.4"
     },
     "servers": [
@@ -17,13 +16,13 @@
                 "type": "apiKey",
                 "in": "header",
                 "name": "x-api-key",
-                "description": "API key from the Telegram bot. Send in the `x-api-key` header."
+                "description": "Send the key from the Telegram bot in the `x-api-key` header. If the key is disabled, generate a replacement in the bot. The legacy error can still suggest enabling the previous key."
             },
             "BearerAuth": {
                 "type": "http",
                 "scheme": "bearer",
                 "bearerFormat": "JWT",
-                "description": "JWT from web authentication (`POST /v1/web-auth/login` or registration). Send as `Authorization: Bearer <token>`."
+                "description": "JWT from an active web session. Send as `Authorization: Bearer <token>`."
             }
         },
         "schemas": {
@@ -458,7 +457,7 @@
                                         "type": "integer",
                                         "minimum": 1,
                                         "maximum": 9007199254740991,
-                                        "description": "Number of accounts in the bulk purchase.",
+                                        "description": "Number of accounts actually delivered in this export.",
                                         "example": 10
                                     },
                                     "export_id": {
@@ -468,8 +467,8 @@
                                     },
                                     "archive_url": {
                                         "type": "string",
-                                        "description": "URL to download the archive.",
-                                        "example": "/v1/purchases/bulk/123/download"
+                                        "description": "Archive URL from the export. Read current access using the authenticated archive download endpoint with the order ID.",
+                                        "example": "https://example.com/exports/accounts.zip"
                                     }
                                 },
                                 "required": [
@@ -1484,7 +1483,7 @@
         },
         {
             "name": "Accounts",
-            "description": "Browse and purchase Telegram accounts.\n\n**Endpoints overview:**\n- `GET /accounts/countries` — Public catalog with base prices (no auth required)\n- `GET /accounts` — Personalized list with user's discounted prices (auth required)\n- `GET /accounts/:country_code` — Detailed pricing breakdown with discount info (auth required)\n\n**Pricing model.** Base prices are set per country. Authenticated users may receive a personal discount based on their purchase history (discount level). Use `/accounts/:country_code` to see the full price breakdown."
+            "description": "Browse account availability and pricing. `GET /v1/accounts/countries` shows base prices. The authenticated list and country detail show personal prices. Catalog reads do not reserve stock or lock the price."
         },
         {
             "name": "Profile",
@@ -1500,14 +1499,15 @@
         },
         {
             "name": "Webhooks",
-            "description": "Webhook testing and documentation.\n\n## Webhook Payload Types\n\nWhen you provide `callback_url` in `POST /purchases/:id/request-code`, your endpoint will receive one of the following payloads:\n\n- **WebhookSuccessPayload** — sent when verification code is successfully retrieved\n- **WebhookFailedPayload** — sent when code retrieval fails after all retry attempts\n\nWhen you provide `callback_url` in `POST /purchases/bulk`, your endpoint will receive:\n\n- **WebhookBulkReadyPayload** — sent when bulk archive is ready\n\nSee the **Models** section below for detailed payload structure.\n\n## Requirements\n\n- Your endpoint **must return HTTP 200** to acknowledge receipt\n- Response timeout: **5 seconds**\n- Failed deliveries are retried up to **3 times** (immediately, after 10s, after 30s)\n\n## Testing\n\nUse `POST /v1/webhooks/test` to verify your endpoint. Get a temporary test URL at https://webhook.site"
+            "description": "Webhook testing and documentation.\n\n## Webhook Payload Types\n\nProvide `callback_url` on the first accepted request-code POST, by ID or by hash. `WebhookSuccessPayload` carries the code. `WebhookFailedPayload` reports terminal failure and does not indicate a refund. Repeating the POST keeps the original URL and does not resend a completed event.\n\nFor `POST /v1/purchases/bulk`, `WebhookBulkReadyPayload` has `result: \"success\"` and `data.bulk_purchase`. Its quantity is the number actually delivered. There is no bulk failure callback.\n\n## Requirements\n\nUse a public HTTPS URL of up to 2048 characters without credentials. The server checks the destination again before delivery and does not follow redirects. Acknowledge with HTTP 200 within 5 seconds, including response body transfer. The body limit is 64 KiB. Handle duplicates idempotently. There are up to three delivery attempts total, with delays of 10 and 30 seconds after failed attempts. HTTP 404, HTTP 410 and URL policy rejection end delivery immediately.\n\n## Testing\n\nThe production public gateway blocks `POST /v1/webhooks/test`. Where the route is enabled, the test sends one synthetic retail event and reports delivery in `success`."
         }
     ],
+    "openapi": "3.0.3",
     "paths": {
         "/v1/service/health": {
             "get": {
                 "summary": "Health check",
-                "description": "Returns basic service status, current time, and process uptime.",
+                "description": "Returns HTTP 200 with service status, current time, uptime and dependency checks. Inspect `status` for `degraded` even when HTTP is 200.",
                 "tags": [
                     "Service"
                 ],
@@ -1658,7 +1658,7 @@
         "/v1/accounts/countries": {
             "get": {
                 "summary": "Get countries list (base pricing)",
-                "description": "Returns paginated list of all available countries with **base pricing** (no user discount applied). No authentication required.\n\n**Use case.** Public catalog for the website landing page. Shows general pricing and stock availability.\n\n**Pricing.** Prices are base prices before any user discount. For personalized pricing, use `GET /accounts` (requires authentication).\n\n**Filtering.** Use `country_codes` to request specific countries (e.g., `US,RU,GB`).\n\n**Sorting options:** `price_asc`, `price_desc`, `name_asc`, `name_desc`, `popularity_asc`, `popularity_desc`.",
+                "description": "Returns available countries with base prices even when sent credential headers. Stock may lag the supplier. `available_count: null` means the count is unknown. Use comma-separated country codes without spaces, for example `us,GB`. A filter with no match returns HTTP 200 and an empty list. Use `has_next` to determine whether there is another page. Sort by price, Russian country name or purchase volume.",
                 "tags": [
                     "Accounts"
                 ],
@@ -1777,11 +1777,11 @@
                                                     },
                                                     "popularity_index": {
                                                         "type": "number",
-                                                        "description": "Relative popularity of this country based on recent purchase volume.",
+                                                        "description": "Rank across the available catalog before filtering, based on historical purchase counts. Rank 1 is most popular.",
                                                         "example": 123
                                                     },
                                                     "available_count": {
-                                                        "description": "Number of available accounts for this country.",
+                                                        "description": "Latest known count from the selected supplier snapshot, or null when the count is unknown. This is not a reservation.",
                                                         "example": 1034,
                                                         "nullable": true,
                                                         "type": "number"
@@ -1934,7 +1934,7 @@
                                         },
                                         "message": {
                                             "type": "string",
-                                            "example": "Rate limit exceeded: retry after 60 seconds."
+                                            "example": "Rate limit exceeded: retry after 1 seconds."
                                         },
                                         "status": {
                                             "type": "string",
@@ -1948,8 +1948,8 @@
                                                     "reason": "RATE_LIMITED",
                                                     "domain": "getmytg.api",
                                                     "metadata": {
-                                                        "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "retry_after_seconds": "1",
+                                                        "scope": "catalog",
                                                         "docs": "https://api.getmytg.com/docs#tag/accounts/GET/v1/accounts/countries"
                                                     }
                                                 }
@@ -1992,7 +1992,7 @@
                         "schema": {
                             "type": "string",
                             "pattern": "^([A-Za-z]{2})(,[A-Za-z]{2})*$",
-                            "description": "Filter by country codes. Comma-separated list of ISO 3166-1 alpha-2 codes (e.g., 'US,RU,GB').",
+                            "description": "Comma-separated country codes without spaces, for example `us,GB`. Matching is case-insensitive.",
                             "example": "US,RU,GB"
                         }
                     },
@@ -2060,7 +2060,7 @@
         "/v1/accounts/": {
             "get": {
                 "summary": "Get countries list (personal pricing)",
-                "description": "Returns paginated list of available accounts with **user-specific pricing** (personal discount applied).\n\n**Pricing.** Prices reflect the authenticated user's discount level. To see base prices without discount, use `GET /accounts/countries`.\n\n**Difference from `/accounts/countries`:**\n- Requires authentication\n- Prices include user's personal discount\n\n**Filtering.** Use `country_codes` to request specific countries (e.g., `US,RU,GB`).\n\n**Sorting options:** `price_asc`, `price_desc`, `name_asc`, `name_desc`, `popularity_asc`, `popularity_desc`.",
+                "description": "Returns available countries with the authenticated user’s pricing. Prices and stock are snapshots. Use comma-separated country codes without spaces. Matching is case-insensitive. A filter with no match returns HTTP 200 and an empty list. Use `has_next` to determine whether there is another page. Sort by price, Russian country name or purchase volume. `popularity_desc` puts the most popular countries first.",
                 "tags": [
                     "Accounts"
                 ],
@@ -2178,11 +2178,11 @@
                                                     },
                                                     "popularity_index": {
                                                         "type": "number",
-                                                        "description": "Relative popularity of this country based on recent purchase volume.",
+                                                        "description": "Rank across the available catalog before filtering, based on historical purchase counts. Rank 1 is most popular.",
                                                         "example": 123
                                                     },
                                                     "available_count": {
-                                                        "description": "Number of available accounts for this country.",
+                                                        "description": "Latest known count from the selected supplier snapshot, or null when the count is unknown. This is not a reservation.",
                                                         "example": 1034,
                                                         "nullable": true,
                                                         "type": "number"
@@ -2498,7 +2498,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/accounts/GET/v1/accounts/"
                                                     }
                                                 }
@@ -2541,7 +2541,7 @@
                         "schema": {
                             "type": "string",
                             "pattern": "^([A-Za-z]{2})(,[A-Za-z]{2})*$",
-                            "description": "Filter by country codes. Comma-separated list of ISO 3166-1 alpha-2 codes (e.g., 'US,RU,GB').",
+                            "description": "Comma-separated country codes without spaces, for example `us,GB`. Matching is case-insensitive.",
                             "example": "US,RU,GB"
                         }
                     },
@@ -2609,7 +2609,7 @@
         "/v1/accounts/{country_code}": {
             "get": {
                 "summary": "Get country details (pricing breakdown)",
-                "description": "Returns detailed pricing breakdown for a specific country, showing how the user's discount is applied.\n\n**Response includes:**\n- `price` — final price after user's personal discount\n- `discount.base_price` — price before discount\n- `discount.percent` — discount percentage applied\n\n**Use case.** Account detail/checkout page where user needs to see both the original price and their discounted price.\n\n**Example.** If base price is $3.00 and user has 10% discount:\n- `price.amount`: `\"2.70\"`\n- `discount.base_price`: `\"3.00\"`\n- `discount.percent`: `10`",
+                "description": "Returns personal pricing for one country. Use two uppercase letters for `country_code`. A country without available supply can return HTTP 404. Price and availability are checked again at purchase. A base price of 3.00 USD with a 10% discount gives `price.amount = \"2.70\"`, `discount.base_price = \"3.00\"` and `discount.percent = 10`.",
                 "tags": [
                     "Accounts"
                 ],
@@ -2684,14 +2684,14 @@
                                                     "type": "string",
                                                     "pattern": "^\\d+(\\.\\d{1,2})?$",
                                                     "description": "Original price without discount.",
-                                                    "example": "2.50"
+                                                    "example": "3.00"
                                                 },
                                                 "percent": {
                                                     "type": "number",
                                                     "minimum": 0,
                                                     "maximum": 100,
                                                     "description": "Discount percentage applied to this user.",
-                                                    "example": 5
+                                                    "example": 10
                                                 }
                                             },
                                             "required": [
@@ -2722,7 +2722,7 @@
                                             ]
                                         },
                                         "available_count": {
-                                            "description": "Number of available accounts for this country.",
+                                            "description": "Latest known count from the selected supplier snapshot, or null when the count is unknown. This is not a reservation.",
                                             "example": 1034,
                                             "nullable": true,
                                             "type": "number"
@@ -2738,6 +2738,29 @@
                                         "tags"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "personalPrice": {
+                                        "value": {
+                                            "country_code": "US",
+                                            "emoji": "🇺🇸",
+                                            "display_name": {
+                                                "ru": "США",
+                                                "en": "United States"
+                                            },
+                                            "price": {
+                                                "amount": "2.70",
+                                                "currency_code": "USD"
+                                            },
+                                            "discount": {
+                                                "base_price": "3.00",
+                                                "percent": 10
+                                            },
+                                            "available": true,
+                                            "tags": [],
+                                            "available_count": 12
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -3024,7 +3047,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/accounts/GET/v1/accounts/{country_code}"
                                                     }
                                                 }
@@ -3090,7 +3113,7 @@
         "/v1/profile/": {
             "get": {
                 "summary": "Get user profile",
-                "description": "Returns detailed user profile information including balances, statistics, and program levels.",
+                "description": "Returns balances, statistics and discount information. `discount.percent` already includes the applicable global personal discount. Adding the tier percentage again would count it twice.",
                 "tags": [
                     "Profile"
                 ],
@@ -3104,8 +3127,8 @@
                                     "properties": {
                                         "id": {
                                             "type": "string",
-                                            "description": "User Database ID",
-                                            "example": 123
+                                            "description": "User database ID as a string.",
+                                            "example": "123"
                                         },
                                         "telegram_id": {
                                             "nullable": true,
@@ -3455,7 +3478,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/GET/v1/profile/"
                                                     }
                                                 }
@@ -3508,7 +3531,7 @@
         "/v1/profile/discount": {
             "get": {
                 "summary": "Get user discount information",
-                "description": "Returns user's current discount level and percentage based on their purchase history.",
+                "description": "Returns the current tier and progress. `current_level.percent` is the tier rate. `current_level.purchases_required` is the threshold for the next tier, or zero at the highest tier. `custom_discounts` can contain expired rules.",
                 "tags": [
                     "Profile"
                 ],
@@ -3539,7 +3562,7 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991,
-                                                    "description": "Required number of purchases to reach this level",
+                                                    "description": "Purchase count required for the next tier, or zero at the highest tier.",
                                                     "example": 11
                                                 }
                                             },
@@ -3938,7 +3961,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/GET/v1/profile/discount"
                                                     }
                                                 }
@@ -3991,7 +4014,7 @@
         "/v1/profile/referral": {
             "get": {
                 "summary": "Get user referral information",
-                "description": "Returns user's referral program status, including current level, commission percentage, referral count, and earnings.",
+                "description": "Returns referral tier, commission, credited invitations and earnings. The tier referral count can include invited users without deposits.",
                 "tags": [
                     "Profile"
                 ],
@@ -4079,7 +4102,7 @@
                                                         "platinum"
                                                     ],
                                                     "description": "Name of the current referral level",
-                                                    "example": "Bronze"
+                                                    "example": "bronze"
                                                 },
                                                 "percent": {
                                                     "type": "number",
@@ -4101,7 +4124,7 @@
                                                             "type": "integer",
                                                             "minimum": 0,
                                                             "maximum": 9007199254740991,
-                                                            "description": "Number of active referrals",
+                                                            "description": "Number of credited referrals, including invited users without deposits.",
                                                             "example": 5
                                                         }
                                                     },
@@ -4133,7 +4156,7 @@
                                                         "platinum"
                                                     ],
                                                     "description": "Name of the next referral level",
-                                                    "example": "Silver"
+                                                    "example": "silver"
                                                 },
                                                 "percent": {
                                                     "type": "number",
@@ -4202,7 +4225,7 @@
                                                             "platinum"
                                                         ],
                                                         "description": "Name of the referral level",
-                                                        "example": "Bronze"
+                                                        "example": "bronze"
                                                     },
                                                     "percent": {
                                                         "type": "number",
@@ -4480,7 +4503,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/GET/v1/profile/referral"
                                                     }
                                                 }
@@ -4533,7 +4556,7 @@
         "/v1/profile/referral/transaction": {
             "get": {
                 "summary": "Get referral transaction history",
-                "description": "Returns paginated referral transaction history for the authenticated user, ordered by newest first.",
+                "description": "Returns referral transactions newest first. `from_user_id` is masked or null. An outgoing transfer to the main balance has a negative amount.",
                 "tags": [
                     "Profile"
                 ],
@@ -4936,7 +4959,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/GET/v1/profile/referral/transaction"
                                                     }
                                                 }
@@ -5017,7 +5040,7 @@
         "/v1/profile/referral/transfer-balance": {
             "post": {
                 "summary": "Transfer referral balance to main balance",
-                "description": "Transfers a specified amount from the user's referral balance to their main balance. The amount must be between 1 and 100,000 USD, with at most 2 decimal places. Higher precision is rejected with HTTP 400 before any balance or transaction changes; the amount is not rounded.",
+                "description": "Transfers 1 to 100,000 USD from referral to main balance. More than two decimal places returns HTTP 400 before any balance or transaction changes. Each accepted call transfers funds. Disable automatic SDK retries for this operation. If the response is lost or returns a server error, check your balances and referral transaction history before trying again.",
                 "tags": [
                     "Profile"
                 ],
@@ -5454,7 +5477,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/POST/v1/profile/referral/transfer-balance"
                                                     }
                                                 }
@@ -5556,12 +5579,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.profile.referral.transferBalance({ amount: 10 })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.profile.referral.transferBalance({ amount: 10 }, { maxRetries: 0 })\nconsole.log(result)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.profile.referral.transfer_balance(amount=10)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt(max_retries=0) as client:\n    result = client.profile.referral.transfer_balance(amount=10)\n    print(result)"
                     }
                 ]
             }
@@ -5877,7 +5900,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/PATCH/v1/profile/change-password"
                                                     }
                                                 }
@@ -5989,7 +6012,7 @@
         "/v1/profile/change-login": {
             "patch": {
                 "summary": "Change user login",
-                "description": "Change the current user login to a new one.",
+                "description": "Changes your login. Use Latin letters, digits, periods or underscores. An underscore cannot be the first or last character. Submitting the current login can return 409.",
                 "tags": [
                     "Profile"
                 ],
@@ -6297,7 +6320,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/PATCH/v1/profile/change-login"
                                                     }
                                                 }
@@ -6399,12 +6422,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.profile.changeLogin({ new_login: \"my-new-login\" })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.profile.changeLogin({ new_login: \"my_new_login\" })\nconsole.log(result)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.profile.change_login(new_login=\"my-new-login\")\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.profile.change_login(new_login=\"my_new_login\")\n    print(result)"
                     }
                 ]
             }
@@ -6412,7 +6435,7 @@
         "/v1/profile/unbind-telegram": {
             "patch": {
                 "summary": "Unbind Telegram account",
-                "description": "Disables linking of the Telegram account to the user's web profile, all data remains on the web account.",
+                "description": "Unlinks Telegram from a web profile with an existing web login. Without a web login, this returns 409. Existing data remains on the web profile and Telegram gets a separate profile.",
                 "tags": [
                     "Profile"
                 ],
@@ -6712,7 +6735,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/PATCH/v1/profile/unbind-telegram"
                                                     }
                                                 }
@@ -7073,7 +7096,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/profile/PATCH/v1/profile/language"
                                                     }
                                                 }
@@ -7200,7 +7223,7 @@
         "/v1/purchases/history": {
             "get": {
                 "summary": "Unified GMT purchase history",
-                "description": "Own purchases and wholesale orders sorted and paginated together. Wholesale accounts appear only inside their order. Search matches country names in Russian or English, phone fragments (including accounts inside wholesale orders), and order ID fragments. Pending single purchases are listed separately.",
+                "description": "Own purchases and wholesale orders sorted and paginated together. For `kind=bulk`, `SUCCESS` means the export finished. Refunding some delivered accounts retains `SUCCESS`. Refunding all delivered accounts sets `REFUND`. List the accounts in a bulk order using `GET /v1/purchases?bulk_purchase_id={id}`. Pending single purchases are excluded here. Read them with `GET /v1/purchases?status=PENDING&purchase_type=SINGLE` and the same `include` value. Search matches country names, phone fragments or order ID fragments. Before filtering, eligible purchases older than 168 hours can become `EXPIRED`.",
                 "tags": [
                     "Purchases"
                 ],
@@ -7391,7 +7414,7 @@
                                                                     "received_at": {
                                                                         "type": "string",
                                                                         "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                                        "example": "2024-11-19T07:52:00.000Z"
+                                                                        "example": "2024-11-19T07:50:00.000Z"
                                                                     }
                                                                 },
                                                                 "required": [
@@ -7408,6 +7431,7 @@
                                                             },
                                                             "code_page": {
                                                                 "nullable": true,
+                                                                "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                                                 "type": "object",
                                                                 "properties": {
                                                                     "brand_name": {
@@ -7855,7 +7879,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/history"
                                                     }
                                                 }
@@ -7991,12 +8015,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.history({ page: 1 })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.history({ page: 1 })\nconsole.log(result.items.length)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.history(page=1)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.history(page=1)\n    print(len(result.items))"
                     }
                 ]
             }
@@ -8004,7 +8028,7 @@
         "/v1/purchases/": {
             "get": {
                 "summary": "Get purchase history",
-                "description": "Returns paginated list of user's purchases with optional status filtering.\n\n**Chronological Ordering.** Purchases are always returned **newest first** (descending by `created_at`).\n\n**Pagination behavior**\n- Results are consistent during session (no duplicates or missing items when paginating).\n- `has_next: true` indicates more pages available.\n- Maximum `page_size` is 50 items.\n\n**Filtering.** Combine `status` filter with pagination for subset queries (e.g., all successful purchases).",
+                "description": "Returns the owner's purchases. Use `date_desc` (default) or `date_asc`. Equal timestamps are ordered by purchase ID in the same direction. `page_size` defaults to 50 and accepts 1 to 250. Pagination uses offsets, so changes between requests can move items between pages.\n\n`status` and `exclude_status` use the status projection selected by `include=code_request`. `exclude_purchase_type` narrows the exclusion. Use `bulk_purchase_id` for the accounts in one wholesale order, or `status=PENDING&purchase_type=SINGLE` for pending single purchases.\n\nBefore filtering, this endpoint marks stored `PENDING` purchases without a recorded code request state as `EXPIRED` when they are older than 168 hours.",
                 "tags": [
                     "Purchases"
                 ],
@@ -8193,7 +8217,7 @@
                                                             "received_at": {
                                                                 "type": "string",
                                                                 "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                                "example": "2024-11-19T07:52:00.000Z"
+                                                                "example": "2024-11-19T07:50:00.000Z"
                                                             }
                                                         },
                                                         "required": [
@@ -8210,6 +8234,7 @@
                                                     },
                                                     "code_page": {
                                                         "nullable": true,
+                                                        "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                                         "type": "object",
                                                         "properties": {
                                                             "brand_name": {
@@ -8564,7 +8589,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/"
                                                     }
                                                 }
@@ -8746,18 +8771,18 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.list({ page: 1, page_size: 50, sort: \"date_desc\" })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.list({ page: 1, page_size: 50, sort: \"date_desc\" })\nconsole.log(result.items.length)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.list(page=1, page_size=50, sort=\"date_desc\")\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.list(page=1, page_size=50, sort=\"date_desc\")\n    print(len(result.items))"
                     }
                 ]
             },
             "post": {
                 "summary": "Create new purchase",
-                "description": "Creates a new purchase for specified country. Deducts balance immediately and returns purchase with `PENDING` status.\n\n**Purchase Creation Process**\n1. Validates country availability and user balance.\n2. Reserves account from provider.\n3. Atomically deducts balance and creates purchase record.\n4. Returns purchase in `PENDING` status.\n\n**Next steps.** Call `POST /purchases/:id/request-code` to retrieve login credentials.\n\n**Country availability.** Accounts may become unavailable between checking `/accounts` and creating purchase. Always handle availability errors gracefully.\n\n**Unknown issue outcome.** A provider timeout, network failure or ambiguous response returns `409 PURCHASE_OUTCOME_UNKNOWN`, with or without `Idempotency-Key`. No purchase is charged for an unconfirmed issue. Contact support to confirm the result before retrying without a key. With a key, retry only with that same key. The header remains optional: requests without a key or with different keys are independent and can run concurrently. A confirmed late account is compensated rather than charged as a late purchase.",
+                "description": "Issues an account for the selected country. A successful new purchase atomically deducts the final price and returns `PENDING`, `SINGLE` and `verification: null`. The source is `API` with an API key or `WEB` with a web token.\n\n**Timing.** Buy when the recipient is ready to sign in. Request the first code within 168 hours of `created_at`. Beyond that threshold, reading by ID, list or history can mark a stored `PENDING` purchase without a recorded code request state as `EXPIRED`. Reading by hash does not make this transition. A direct code or refund request can be accepted if it arrives while the purchase is still `PENDING` and meets that operation's conditions.\n\n**Price and availability.** A catalog read does not reserve stock or lock the price. The returned `price.amount` is the actual debit.\n\n**Retries.** Reuse the same `Idempotency-Key` and body for the same purchase. On HTTP 409, read `details[].reason`. `PURCHASE_IN_PROGRESS` means that key is still in use. `CONFLICT` can mean the same key was used with a different body. `PURCHASE_OUTCOME_UNKNOWN` requires reconciliation. Retry with only the same key. If no key was used, ask support to confirm the outcome before repeating the request.\n\n**Definitive refusals.** HTTP 404 with reason `RESOURCE_NOT_FOUND` means no available stock. HTTP 503 with reason `SERVICE_UNAVAILABLE` can occur when issue is refused despite catalog availability. A provider rate limit adds `metadata.provider_reason=PURCHASE_PROVIDER_RATE_LIMITED` and can include `Retry-After` for an unkeyed attempt. A saved failure is final for its key, omits `Retry-After` and returns `x-should-retry: false` and `x-idempotency-key-terminal: true`. Once you confirm that no account was issued, use a new key to start a new purchase. The API’s own HTTP 429 with reason `RATE_LIMITED` permits retry with the same key. For insufficient balance, top up through the bot. The legacy `metadata.action` may list an unavailable API path.",
                 "tags": [
                     "Purchases"
                 ],
@@ -8941,7 +8966,7 @@
                                                 "received_at": {
                                                     "type": "string",
                                                     "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                    "example": "2024-11-19T07:52:00.000Z"
+                                                    "example": "2024-11-19T07:50:00.000Z"
                                                 }
                                             },
                                             "required": [
@@ -8958,6 +8983,7 @@
                                         },
                                         "code_page": {
                                             "nullable": true,
+                                            "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                             "type": "object",
                                             "properties": {
                                                 "brand_name": {
@@ -9013,6 +9039,30 @@
                                         "code_page"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "created": {
+                                        "value": {
+                                            "id": 12345,
+                                            "country_code": "US",
+                                            "emoji": "🇺🇸",
+                                            "display_name": {
+                                                "ru": "США",
+                                                "en": "United States"
+                                            },
+                                            "phone_number": "+12025550123",
+                                            "price": {
+                                                "amount": "3.50",
+                                                "currency_code": "USD"
+                                            },
+                                            "status": "PENDING",
+                                            "purchase_type": "SINGLE",
+                                            "purchase_source": "API",
+                                            "verification": null,
+                                            "created_at": "2024-11-19T07:50:00.000Z",
+                                            "code_page": null
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -9116,6 +9166,26 @@
                                             ],
                                             "additionalProperties": false
                                         }
+                                    ]
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
                                     ]
                                 }
                             }
@@ -9315,6 +9385,26 @@
                                     "additionalProperties": false
                                 }
                             }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            }
                         }
                     },
                     "409": {
@@ -9332,7 +9422,7 @@
                                         },
                                         "message": {
                                             "type": "string",
-                                            "example": "Purchase in progress: another request is already processing this phone number. Retry in a few seconds."
+                                            "example": "Purchase outcome is unknown. Do not create a new purchase; retry with the same Idempotency-Key or contact support."
                                         },
                                         "status": {
                                             "type": "string",
@@ -9343,10 +9433,11 @@
                                         "details": {
                                             "example": [
                                                 {
-                                                    "reason": "CONFLICT",
+                                                    "reason": "PURCHASE_OUTCOME_UNKNOWN",
                                                     "domain": "getmytg.api",
                                                     "metadata": {
-                                                        "phone": "+1234567890",
+                                                        "operation": "single",
+                                                        "action": "Retry only with the same Idempotency-Key or contact support",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
                                                     }
                                                 }
@@ -9361,6 +9452,79 @@
                                         "status"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "inProgress": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Purchase is already in progress for this idempotency key.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "PURCHASE_IN_PROGRESS",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "operation": "single",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "unknownOutcome": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Purchase outcome is unknown. Do not create a new purchase; retry with the same Idempotency-Key or contact support.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "PURCHASE_OUTCOME_UNKNOWN",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "operation": "single",
+                                                        "action": "Retry only with the same Idempotency-Key or contact support",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "keyConflict": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Idempotency key conflict: this key was already used with a different request.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "CONFLICT",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
                                 }
                             }
                         }
@@ -9395,7 +9559,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/"
                                                     }
                                                 }
@@ -9424,10 +9588,106 @@
                         }
                     },
                     "500": {
-                        "$ref": "#/components/responses/Internal"
+                        "description": "Internal server error",
+                        "x-gmt-route-examples": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorInternal"
+                                },
+                                "examples": {
+                                    "default": {
+                                        "value": {
+                                            "code": 500,
+                                            "message": "Internal server error",
+                                            "status": "INTERNAL",
+                                            "details": [
+                                                {
+                                                    "reason": "INTERNAL_ERROR",
+                                                    "domain": "getmytg.api"
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            }
+                        }
                     },
                     "503": {
-                        "$ref": "#/components/responses/Unavailable"
+                        "description": "Service unavailable",
+                        "x-gmt-route-examples": true,
+                        "content": {
+                            "application/json": {
+                                "schema": {
+                                    "$ref": "#/components/schemas/ApiErrorUnavailable"
+                                },
+                                "examples": {
+                                    "default": {
+                                        "value": {
+                                            "code": 503,
+                                            "message": "Account provider rate limit reached.",
+                                            "status": "UNAVAILABLE",
+                                            "details": [
+                                                {
+                                                    "reason": "SERVICE_UNAVAILABLE",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "provider_reason": "PURCHASE_PROVIDER_RATE_LIMITED"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        "headers": {
+                            "x-should-retry": {
+                                "description": "False for an unknown purchase outcome or a saved failure that is final for its Idempotency-Key.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
+                            "x-idempotency-key-terminal": {
+                                "description": "True when retries with the same key will return the saved failure.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "true"
+                                    ]
+                                }
+                            },
+                            "Retry-After": {
+                                "description": "Seconds before another unkeyed attempt, when the provider specifies a delay.",
+                                "schema": {
+                                    "type": "integer",
+                                    "minimum": 1
+                                }
+                            }
+                        }
                     }
                 },
                 "parameters": [
@@ -9503,12 +9763,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\n// Persist this key and reuse it if you retry the same order later.\nconst idempotencyKey = crypto.randomUUID()\nconst result = await client.purchases.create({ country_code: \"US\" }, { idempotencyKey })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\n// Persist this key and reuse it if you retry the same order later.\nconst idempotencyKey = crypto.randomUUID()\nconst result = await client.purchases.create({ country_code: \"US\" }, { idempotencyKey })\nconsole.log(result.id, result.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from uuid import uuid4\nfrom gmt import Gmt\n\n# Persist this key and reuse it if you retry the same order later.\nidempotency_key = str(uuid4())\n\nwith Gmt() as client:\n    result = client.purchases.create(country_code=\"US\", extra_headers={\"Idempotency-Key\": idempotency_key})\n    print(result)"
+                        "source": "from uuid import uuid4\nfrom gmt import Gmt\n\n# Persist this key and reuse it if you retry the same order later.\nidempotency_key = str(uuid4())\n\nwith Gmt() as client:\n    result = client.purchases.create(country_code=\"US\", extra_headers={\"Idempotency-Key\": idempotency_key})\n    print(result.id, result.status)"
                     }
                 ]
             }
@@ -9516,7 +9776,7 @@
         "/v1/purchases/bulk": {
             "get": {
                 "summary": "List own GMT wholesale orders",
-                "description": "Paginated wholesale orders for the authenticated user. Use bulk_purchase_id with the status and archive download endpoints.",
+                "description": "Paginated wholesale orders for the authenticated owner. Filter by the order status, not code retrieval. Use `bulk_purchase_id` with the status and archive download endpoints. `total_price` is the historical order total and can be null.",
                 "tags": [
                     "Purchases"
                 ],
@@ -9569,7 +9829,7 @@
                                                         "type": "integer",
                                                         "minimum": 0,
                                                         "maximum": 9007199254740991,
-                                                        "description": "Number of delivered accounts subsequently refunded. Any positive value revokes the entire original archive. Undelivered accounts compensated during export are excluded."
+                                                        "description": "Number of accounts refunded, including recorded compensation for undelivered accounts."
                                                     },
                                                     "total_price": {
                                                         "nullable": true,
@@ -9904,7 +10164,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk"
                                                     }
                                                 }
@@ -9986,7 +10246,7 @@
                         "in": "query",
                         "required": false,
                         "schema": {
-                            "description": "Legacy status projection: PENDING while the current retail code request is pending or failed, SUCCESS when its code is available. With include=code_request, status describes the durable purchase; code_request describes the current request. REFUND and access rules still apply.",
+                            "description": "Filter by wholesale order status before pagination.",
                             "example": "SUCCESS",
                             "type": "string",
                             "enum": [
@@ -10004,18 +10264,18 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.list({ page: 1 })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.list({ page: 1 })\nconsole.log(result.items.length)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.bulk.list(page=1)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.bulk.list(page=1)\n    print(len(result.items))"
                     }
                 ]
             },
             "post": {
                 "summary": "Create new bulk purchase",
-                "description": "Creates a new wholesale purchase for the specified country. Immediately debits the balance and returns the purchase with the status “PENDING”.\n\n**Wholesale purchase creation process**\n1. Checks the availability of the country and the user's balance.\n2. Reserves multiple accounts with the provider.\n3. Atomically debits the balance and creates a bulk purchase record.\n4. Returns the bulk purchase with the status “PENDING”.\n\n**Webhook notification.** Optionally provide `callback_url` to receive a webhook when the archive is ready.\n\n**Next steps.** Call “GET /bulk/:purchaseId” to get the account archive link.",
+                "description": "Creates a wholesale order. The service checks availability and balance, creates the order and deducts its price atomically, then starts asynchronous export. A new order returns HTTP 200 with `PENDING` and `item: null`.\n\nRead status with `GET /v1/purchases/bulk/{purchase_id}`. The optional `callback_url` receives a successful archive event. Reuse the same `Idempotency-Key` and body for the same order. On HTTP 409, read `details[].reason` for `PURCHASE_IN_PROGRESS`, `CONFLICT` or `PURCHASE_OUTCOME_UNKNOWN`. For an unknown outcome, repeating the POST with the same key can only check the existing result. It does not restart the export. Ask support to reconcile the order before creating another.",
                 "tags": [
                     "Purchases"
                 ],
@@ -10108,7 +10368,7 @@
                                                     "type": "integer",
                                                     "minimum": 1,
                                                     "maximum": 9007199254740991,
-                                                    "description": "Number of accounts in the archive",
+                                                    "description": "Originally ordered number of accounts. A partial delivery can contain fewer.",
                                                     "example": 10
                                                 },
                                                 "status": {
@@ -10155,7 +10415,7 @@
                                         },
                                         "updated_at": {
                                             "type": "string",
-                                            "description": "Last update timestamp"
+                                            "description": "Order creation timestamp, repeated from created_at for compatibility."
                                         }
                                     },
                                     "required": [
@@ -10170,6 +10430,27 @@
                                         "updated_at"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "created": {
+                                        "value": {
+                                            "bulk_purchase_id": 123,
+                                            "country_code": "US",
+                                            "quantity": 2,
+                                            "total_price": {
+                                                "amount": "7.00",
+                                                "currency_code": "USD"
+                                            },
+                                            "price_per_account": {
+                                                "amount": "3.50",
+                                                "currency_code": "USD"
+                                            },
+                                            "item": null,
+                                            "status": "PENDING",
+                                            "created_at": "2024-11-19T07:50:00.000Z",
+                                            "updated_at": "2024-11-19T07:50:00.000Z"
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -10518,6 +10799,59 @@
                                         "status"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "inProgress": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Purchase is already in progress for this idempotency key.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "PURCHASE_IN_PROGRESS",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "operation": "bulk",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/bulk"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "unknownOutcome": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Purchase outcome is unknown. Do not create a new purchase; retry with the same Idempotency-Key or contact support.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "PURCHASE_OUTCOME_UNKNOWN",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "operation": "bulk",
+                                                        "action": "Retry only with the same Idempotency-Key or contact support",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/bulk"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "keyConflict": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Idempotency key conflict: this key was already used with a different request.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "CONFLICT",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/bulk"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -10552,7 +10886,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/bulk"
                                                     }
                                                 }
@@ -10620,7 +10954,7 @@
                                         "example": 10
                                     },
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when bulk archive is ready. POST request will be sent with `WebhookBulkReadyPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for the successful archive event. The payload quantity is the number delivered. Acknowledge with HTTP 200 within 5 seconds. Delivery allows up to three attempts total.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -10651,7 +10985,7 @@
                                         "example": 10
                                     },
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when bulk archive is ready. POST request will be sent with `WebhookBulkReadyPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for the successful archive event. The payload quantity is the number delivered. Acknowledge with HTTP 200 within 5 seconds. Delivery allows up to three attempts total.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -10682,7 +11016,7 @@
                                         "example": 10
                                     },
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when bulk archive is ready. POST request will be sent with `WebhookBulkReadyPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for the successful archive event. The payload quantity is the number delivered. Acknowledge with HTTP 200 within 5 seconds. Delivery allows up to three attempts total.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -10702,12 +11036,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\n// Persist this key and reuse it if you retry the same order later.\nconst idempotencyKey = crypto.randomUUID()\nconst result = await client.purchases.bulk.create({ country_code: \"US\", quantity: 2 }, { idempotencyKey })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\n// Persist this key and reuse it if you retry the same order later.\nconst idempotencyKey = crypto.randomUUID()\nconst result = await client.purchases.bulk.create({ country_code: \"US\", quantity: 2 }, { idempotencyKey })\nconsole.log(result.bulk_purchase_id, result.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from uuid import uuid4\nfrom gmt import Gmt\n\n# Persist this key and reuse it if you retry the same order later.\nidempotency_key = str(uuid4())\n\nwith Gmt() as client:\n    result = client.purchases.bulk.create(country_code=\"US\", quantity=2, extra_headers={\"Idempotency-Key\": idempotency_key})\n    print(result)"
+                        "source": "from uuid import uuid4\nfrom gmt import Gmt\n\n# Persist this key and reuse it if you retry the same order later.\nidempotency_key = str(uuid4())\n\nwith Gmt() as client:\n    result = client.purchases.bulk.create(country_code=\"US\", quantity=2, extra_headers={\"Idempotency-Key\": idempotency_key})\n    print(result.bulk_purchase_id, result.status)"
                     }
                 ]
             }
@@ -10715,7 +11049,7 @@
         "/v1/purchases/bulk/{purchase_id}": {
             "get": {
                 "summary": "Get bulk purchase status",
-                "description": "Returns the status of a bulk purchase, refunded_quantity and an authenticated archive link. After any delivered account is refunded, item is null and the entire original archive is revoked. Full refund of delivered accounts is reported as REFUND; partial refund retains SUCCESS with refunded_quantity greater than zero.",
+                "description": "Returns the order status and an archive link when available. Both `quantity` and `item.quantity` report the ordered count. `delivered_quantity` reports the count actually delivered. `refunded_quantity` includes recorded compensation for missing accounts. A partial delivery can finish as `SUCCESS` with a downloadable ZIP. Use `item.archive_url` to determine archive availability.\n\nRefunding any delivered account revokes the entire original archive and sets `item: null`. Returning all delivered accounts gives `REFUND`. A partial return of delivered accounts retains `SUCCESS`. Historical prices can be null. `updated_at` repeats `created_at`.",
                 "tags": [
                     "Purchases"
                 ],
@@ -10810,7 +11144,7 @@
                                                     "type": "integer",
                                                     "minimum": 1,
                                                     "maximum": 9007199254740991,
-                                                    "description": "Number of accounts in the archive",
+                                                    "description": "Originally ordered number of accounts. A partial delivery can contain fewer.",
                                                     "example": 10
                                                 },
                                                 "status": {
@@ -10857,13 +11191,19 @@
                                         },
                                         "updated_at": {
                                             "type": "string",
-                                            "description": "Last update timestamp"
+                                            "description": "Order creation timestamp, repeated from created_at for compatibility."
+                                        },
+                                        "delivered_quantity": {
+                                            "type": "integer",
+                                            "minimum": 0,
+                                            "maximum": 9007199254740991,
+                                            "description": "Number of accounts delivered, including any later refunded."
                                         },
                                         "refunded_quantity": {
                                             "type": "integer",
                                             "minimum": 0,
                                             "maximum": 9007199254740991,
-                                            "description": "Number of delivered accounts subsequently refunded. Any positive value revokes the entire original archive. Undelivered accounts compensated during export are excluded."
+                                            "description": "Number of accounts refunded, including recorded compensation for undelivered accounts."
                                         }
                                     },
                                     "required": [
@@ -10876,6 +11216,7 @@
                                         "status",
                                         "created_at",
                                         "updated_at",
+                                        "delivered_quantity",
                                         "refunded_quantity"
                                     ],
                                     "additionalProperties": false
@@ -11165,7 +11506,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk/{purchase_id}"
                                                     }
                                                 }
@@ -11219,12 +11560,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.retrieve(12345)\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.retrieve(12345)\nconsole.log(result.bulk_purchase_id, result.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.bulk.retrieve(12345)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.bulk.retrieve(12345)\n    print(result.bulk_purchase_id, result.status)"
                     }
                 ]
             }
@@ -11232,7 +11573,7 @@
         "/v1/purchases/bulk/{purchase_id}/download": {
             "get": {
                 "summary": "Download bulk purchase archive",
-                "description": "Download the archive file containing multiple accounts from a successful bulk purchase",
+                "description": "Downloads ZIP bytes with `application/zip` and an attachment filename. Partial delivery can still have an archive. Refunding any delivered account revokes the entire original archive. HTTP 409 with `FAILED_PRECONDITION` can mean pending, failure or revocation. Read the order status and stop retrying if the outcome is terminal or the archive is revoked.",
                 "tags": [
                     "Purchases"
                 ],
@@ -11536,8 +11877,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "purchase_id": "999999999",
-                                                        "status": "PENDING",
-                                                        "export_status": "PROCESSING",
+                                                        "status": "pending",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk/{purchase_id}/download"
                                                     }
                                                 }
@@ -11552,6 +11892,44 @@
                                         "status"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "revoked": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Archive access revoked: one or more accounts in this bulk purchase were refunded. The original archive can no longer be downloaded.",
+                                            "status": "FAILED_PRECONDITION",
+                                            "details": [
+                                                {
+                                                    "reason": "FAILED_PRECONDITION",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "purchase_id": "123",
+                                                        "status": "refund",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk/{purchase_id}/download"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "pending": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Archive is not ready yet: bulk purchase is still processing. Poll GET /v1/purchases/bulk/{id} until status is SUCCESS.",
+                                            "status": "FAILED_PRECONDITION",
+                                            "details": [
+                                                {
+                                                    "reason": "FAILED_PRECONDITION",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "purchase_id": "123",
+                                                        "status": "pending",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk/{purchase_id}/download"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -11586,7 +11964,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/bulk/{purchase_id}/download"
                                                     }
                                                 }
@@ -11639,8 +12017,8 @@
                 "x-codeSamples": [
                     {
                         "lang": "javascript",
-                        "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.download(12345).asResponse()\nconst archive = await result.arrayBuffer()"
+                        "label": "JavaScript SDK (Node.js)",
+                        "source": "import Gmt from 'gmt-typescript-sdk'\nimport { writeFile } from 'node:fs/promises'\n// Run this example in Node.js. TypeScript projects also need @types/node.\n\nconst client = new Gmt()\nconst result = await client.purchases.bulk.download(12345).asResponse()\nawait writeFile(\"accounts.zip\", Buffer.from(await result.arrayBuffer()))"
                     },
                     {
                         "lang": "python",
@@ -11653,7 +12031,7 @@
         "/v1/purchases/{purchase_id}": {
             "get": {
                 "summary": "Get purchase details",
-                "description": "Returns detailed information about specific purchase including verification data if available.\n\n**Security.** Verification data is only visible to the purchase owner.",
+                "description": "Returns the purchase to its authenticated owner, including current verification when available. An unknown or inaccessible ID returns 404. Refunded purchases remain visible by ID and are hidden by hash. This read marks a stored `PENDING` purchase without a recorded code request state `EXPIRED` when it is older than 168 hours. Use `include=code_request` to read the stored purchase status and current code request separately.",
                 "tags": [
                     "Purchases"
                 ],
@@ -11837,7 +12215,7 @@
                                                 "received_at": {
                                                     "type": "string",
                                                     "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                    "example": "2024-11-19T07:52:00.000Z"
+                                                    "example": "2024-11-19T07:50:00.000Z"
                                                 }
                                             },
                                             "required": [
@@ -11854,6 +12232,7 @@
                                         },
                                         "code_page": {
                                             "nullable": true,
+                                            "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                             "type": "object",
                                             "properties": {
                                                 "brand_name": {
@@ -12195,7 +12574,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/GET/v1/purchases/{purchase_id}"
                                                     }
                                                 }
@@ -12261,12 +12640,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.retrieve(12345)\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.retrieve(12345)\nconsole.log(result.id, result.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.retrieve(12345)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.retrieve(12345)\n    print(result.id, result.status)"
                     }
                 ]
             }
@@ -12274,7 +12653,7 @@
         "/v1/purchases/{purchase_id}/request-code": {
             "post": {
                 "summary": "Request verification code",
-                "description": "Queues verification code retrieval. Active duplicate requests keep the original start time.\n\n**Waiting policy.** The window is 20 minutes from the first code request. Retryable not_ready/provider_error responses continue beyond 18 attempts: pauses are 10 seconds after attempts 1–3 and 60 seconds from attempt 4. Timeouts use the shared attempt counter (limit 18) and 20/40/80/120-second backoff, capped at 120 seconds. A non-retryable response ends the request immediately.\n\n**Completion.** A received code ends waiting. After terminal failure, repeated requests return failed without starting a new cycle; no automatic refund occurs. POST after success returns the stored result without starting another request. Default responses keep the existing fields: a pending or failed refresh is PENDING with verification=null. Opt in with include=code_request on GET/POST/list/history to receive the durable purchase status, current code_request. GET never starts a cycle. A terminal failed refresh cannot restart even when an older code is stored.\n\n**Webhook notification.** Supply callback_url for a success or failed webhook; failed does not mean refunded.",
+                "description": "Starts verification code retrieval or returns its current result. HTTP 200 can contain `code_request.status=pending`, a stored `success`, or a terminal `failed`. Inspect the top-level `code_request`. `include=code_request` also returns the purchase's recorded request state and status. The two attempt fields can differ before the first worker attempt. `attempt: 0` alone does not say whether earlier attempts ran.\n\n**Timing.** Request the first code within 168 hours of `created_at`. An `EXPIRED` purchase cannot start a new cycle. From the first accepted request, new attempts may start for 20 minutes. An attempt already started can finish later. Retryable provider results use pauses of 10 seconds after attempts 1–3 and 60 seconds thereafter. Timeouts use the shared counter, a limit of 18 on that branch, and 20, 40, 80 or at most 120 seconds of backoff. A provider `Retry-After` may extend the pause.\n\n**Reading the result.** Poll the corresponding GET with `include=code_request`, at least 2 seconds apart. GET never starts a cycle. Stop at `success` or terminal `failed`. Repeating POST keeps the original timing, returns the stored code after success, and does not restart a failed cycle. Failure does not initiate a refund.\n\n**Webhook.** Set `callback_url` on the first accepted request. Repeating the request does not replace the URL or resend the completed event.",
                 "tags": [
                     "Purchases"
                 ],
@@ -12461,7 +12840,7 @@
                                                         "received_at": {
                                                             "type": "string",
                                                             "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                            "example": "2024-11-19T07:52:00.000Z"
+                                                            "example": "2024-11-19T07:50:00.000Z"
                                                         }
                                                     },
                                                     "required": [
@@ -12478,6 +12857,7 @@
                                                 },
                                                 "code_page": {
                                                     "nullable": true,
+                                                    "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                                     "type": "object",
                                                     "properties": {
                                                         "brand_name": {
@@ -12552,7 +12932,7 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991,
-                                                    "description": "Current attempt number; 0 after terminal failure",
+                                                    "description": "Public attempt number. It can be zero after terminal failure even when attempts ran. It can differ from purchase.code_request.attempt.",
                                                     "example": 1
                                                 },
                                                 "max_attempts": {
@@ -12592,6 +12972,136 @@
                                         "code_request"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "pending": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "PENDING",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": "2024-11-19T07:50:10.000Z",
+                                                "retry_after": 10,
+                                                "status": "pending",
+                                                "attempt": 1
+                                            }
+                                        }
+                                    },
+                                    "success": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "SUCCESS",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": {
+                                                    "code": "12345",
+                                                    "password": null,
+                                                    "received_at": "2024-11-19T07:50:00.000Z"
+                                                },
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "success",
+                                                "attempt": 1
+                                            }
+                                        }
+                                    },
+                                    "expired": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "EXPIRED",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "failed",
+                                                "attempt": 0
+                                            }
+                                        }
+                                    },
+                                    "failed": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "PENDING",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "failed",
+                                                "attempt": 0
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -12878,7 +13388,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/{purchase_id}/request-code"
                                                     }
                                                 }
@@ -12947,7 +13457,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -12961,7 +13471,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -12975,7 +13485,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -12991,12 +13501,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.requestVerificationCode(12345, {})\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.requestVerificationCode(12345, {})\nconsole.log(result.purchase.id, result.code_request.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.request_verification_code(12345)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.request_verification_code(12345)\n    print(result.purchase.id, result.code_request.status)"
                     }
                 ]
             }
@@ -13004,7 +13514,7 @@
         "/v1/purchases/{purchase_id}/refund": {
             "post": {
                 "summary": "Refund purchase",
-                "description": "Refunds an API purchase at its owner’s explicit request.\n\n**Requirements:**\n- The purchase was created through the API (stored source `api`), regardless of the credential used now. Bot and website purchases require support.\n- Status `PENDING`, with no received code or password. `ERROR`, `SUCCESS`, `EXPIRED` and `REFUND` are not eligible.\n- At least 20 minutes since purchase creation; requesting a code first is not required. This timer is independent of the code request window.\n\nCode retrieval failures never trigger an automatic retail refund.\n\n**Concurrent changes:** if the atomic refund loses a race, the error reflects the re-read purchase state: already refunded, ineligible status or channel, or an actually received code/password. A failed transition alone does not mean a code was received. The losing request never credits the balance or repeats refund side effects.",
+                "description": "Returns the full purchase price to the owner's main balance. The purchase must have been created through the API, be stored as `PENDING`, and have no received code or 2FA password. The minimum age is 20 minutes from purchase creation. A prior code request is optional.\n\nAfter 168 hours, reading a qualifying purchase by ID, list or history can mark it `EXPIRED`. A stored `EXPIRED` purchase cannot be refunded here. This operation checks stored status and has no separate maximum age check.\n\n**HTTP 409.** `FAILED_PRECONDITION` can indicate an early request, an ineligible source or status, or credentials already received. Only the early case includes `refund_available_at` and `remaining_seconds`. A repeated completed refund returns `ALREADY_EXISTS` with reason `CONFLICT`. The legacy `refund.reason` can say `Auto-refund` even though the customer explicitly called this endpoint.",
                 "tags": [
                     "Purchases"
                 ],
@@ -13191,7 +13701,7 @@
                                                         "received_at": {
                                                             "type": "string",
                                                             "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                            "example": "2024-11-19T07:52:00.000Z"
+                                                            "example": "2024-11-19T07:50:00.000Z"
                                                         }
                                                     },
                                                     "required": [
@@ -13208,6 +13718,7 @@
                                                 },
                                                 "code_page": {
                                                     "nullable": true,
+                                                    "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                                     "type": "object",
                                                     "properties": {
                                                         "brand_name": {
@@ -13292,7 +13803,7 @@
                                                 },
                                                 "reason": {
                                                     "type": "string",
-                                                    "description": "Refund reason",
+                                                    "description": "Legacy reason text. Auto-refund in this field does not indicate an automatic refund.",
                                                     "example": "Auto-refund: code not received within 20 minutes"
                                                 },
                                                 "refunded_at": {
@@ -13314,6 +13825,40 @@
                                         "refund"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "refunded": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "REFUND",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "refund": {
+                                                "amount": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "reason": "Auto-refund: code not received within 20 minutes",
+                                                "refunded_at": "2024-11-19T08:15:00.000Z"
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -13663,6 +14208,64 @@
                                             "additionalProperties": false
                                         }
                                     ]
+                                },
+                                "examples": {
+                                    "ineligibleStatus": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Refund cannot be performed in current state: only pending purchases are eligible.",
+                                            "status": "FAILED_PRECONDITION",
+                                            "details": [
+                                                {
+                                                    "reason": "FAILED_PRECONDITION",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "purchase_id": "12345",
+                                                        "status": "expired",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/{purchase_id}/refund"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "tooEarly": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Refund not available yet: wait 60s after purchase (available at 2024-11-19T08:10:00.000Z).",
+                                            "status": "FAILED_PRECONDITION",
+                                            "details": [
+                                                {
+                                                    "reason": "FAILED_PRECONDITION",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "purchase_id": "12345",
+                                                        "created_at": "2024-11-19T07:50:00.000Z",
+                                                        "refund_available_at": "2024-11-19T08:10:00.000Z",
+                                                        "remaining_seconds": "60",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/{purchase_id}/refund"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    },
+                                    "alreadyRefunded": {
+                                        "value": {
+                                            "code": 409,
+                                            "message": "Purchase already refunded: purchase 12345 has status refund.",
+                                            "status": "ALREADY_EXISTS",
+                                            "details": [
+                                                {
+                                                    "reason": "CONFLICT",
+                                                    "domain": "getmytg.api",
+                                                    "metadata": {
+                                                        "purchase_id": "12345",
+                                                        "status": "refund",
+                                                        "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/{purchase_id}/refund"
+                                                    }
+                                                }
+                                            ]
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -13697,7 +14300,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases/POST/v1/purchases/{purchase_id}/refund"
                                                     }
                                                 }
@@ -13751,12 +14354,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.refund(12345)\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchases.refund(12345)\nconsole.log(result.purchase.id, result.purchase.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.refund(12345)\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases.refund(12345)\n    print(result.purchase.id, result.purchase.status)"
                     }
                 ]
             }
@@ -13764,7 +14367,7 @@
         "/v1/purchases-by-hash/{hash}": {
             "get": {
                 "summary": "Get purchase details by hash",
-                "description": "Returns detailed information about specific purchase by its hash code including verification data if available.\n\n**No authentication required.** The hash code serves as the access token.\n\n**Path parameter `hash`.** If it is missing or empty in the URL (e.g. `/v1/purchases-by-hash/` or `/v1/purchases-by-hash//`), the API returns **400** with `fieldViolations` on `hash`.",
+                "description": "Returns current purchase information and available verification data. This read does not mark a purchase `EXPIRED` by age. Unknown hashes and refunded purchases return 404.\n\n**No credential headers required.** The hash grants access to the purchase. Treat it as a secret.\n\n**Path parameter `hash`.** If it is missing or empty in the URL (e.g. `/v1/purchases-by-hash/` or `/v1/purchases-by-hash//`), the application returns **400** with `fieldViolations` on `hash` if the request reaches it. The public gateway can reject the path first.",
                 "tags": [
                     "Purchases by Hash"
                 ],
@@ -13949,7 +14552,7 @@
                                                 "received_at": {
                                                     "type": "string",
                                                     "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                    "example": "2024-11-19T07:52:00.000Z"
+                                                    "example": "2024-11-19T07:50:00.000Z"
                                                 }
                                             },
                                             "required": [
@@ -13966,6 +14569,7 @@
                                         },
                                         "code_page": {
                                             "nullable": true,
+                                            "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                             "type": "object",
                                             "properties": {
                                                 "brand_name": {
@@ -14144,7 +14748,7 @@
                                         },
                                         "message": {
                                             "type": "string",
-                                            "example": "Rate limit exceeded: retry after 60 seconds."
+                                            "example": "Rate limit exceeded: retry after 1 seconds."
                                         },
                                         "status": {
                                             "type": "string",
@@ -14158,8 +14762,8 @@
                                                     "reason": "RATE_LIMITED",
                                                     "domain": "getmytg.api",
                                                     "metadata": {
-                                                        "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "retry_after_seconds": "1",
+                                                        "scope": "purchase_read",
                                                         "docs": "https://api.getmytg.com/docs#tag/purchases-by-hash/GET/v1/purchases-by-hash/{hash}"
                                                     }
                                                 }
@@ -14224,12 +14828,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchasesByHash.retrieve(\"purchase-hash\")\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchasesByHash.retrieve(\"purchase-hash\")\nconsole.log(result.id, result.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases_by_hash.retrieve(\"purchase-hash\")\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases_by_hash.retrieve(\"purchase-hash\")\n    print(result.id, result.status)"
                     }
                 ]
             }
@@ -14237,7 +14841,7 @@
         "/v1/purchases-by-hash/{hash}/request-code": {
             "post": {
                 "summary": "Request verification code by hash",
-                "description": "Requests verification code and password from provider using purchase hash code. Updates purchase status to SUCCESS.\n\n**No authentication required.** The hash code serves as the access token.\n\n**Idempotent Operation.** Safe to retry on network errors - will not generate duplicate codes.\n\n**Path parameter `hash`.** If it is missing or empty before `/request-code` (e.g. `/v1/purchases-by-hash/request-code`), the API returns **400** with `fieldViolations` on `hash`.",
+                "description": "Starts verification code retrieval or returns its current result. HTTP 200 can contain `code_request.status=pending`, a stored `success`, or a terminal `failed`. Inspect the top-level `code_request`. `include=code_request` also returns the purchase's recorded request state and status. The two attempt fields can differ before the first worker attempt. `attempt: 0` alone does not say whether earlier attempts ran.\n\n**Timing.** Request the first code within 168 hours of `created_at`. An `EXPIRED` purchase cannot start a new cycle. From the first accepted request, new attempts may start for 20 minutes. An attempt already started can finish later. Retryable provider results use pauses of 10 seconds after attempts 1–3 and 60 seconds thereafter. Timeouts use the shared counter, a limit of 18 on that branch, and 20, 40, 80 or at most 120 seconds of backoff. A provider `Retry-After` may extend the pause.\n\n**Reading the result.** Poll the corresponding GET with `include=code_request`, at least 2 seconds apart. GET never starts a cycle. Stop at `success` or terminal `failed`. Repeating POST keeps the original timing, returns the stored code after success, and does not restart a failed cycle. Failure does not initiate a refund.\n\n**Webhook.** Set `callback_url` on the first accepted request. Repeating the request does not replace the URL or resend the completed event.\n\nIf POST returned `pending` but GET with `include=code_request` returns `code_request: null`, repeat this POST at the same polling interval. It reads the existing legacy request without starting a new cycle.\n\n**No credential headers required.** Treat the hash as a secret. An unknown hash or refunded purchase returns 404.\n\n**Path parameter `hash`.** If it is missing or empty before `/request-code` (e.g. `/v1/purchases-by-hash/request-code`), the application returns **400** with `fieldViolations` on `hash` if the request reaches it. The public gateway can reject the path first.",
                 "tags": [
                     "Purchases by Hash"
                 ],
@@ -14425,7 +15029,7 @@
                                                         "received_at": {
                                                             "type": "string",
                                                             "description": "Legacy timestamp retained for compatibility: the purchase creation time. It does not identify a code request.",
-                                                            "example": "2024-11-19T07:52:00.000Z"
+                                                            "example": "2024-11-19T07:50:00.000Z"
                                                         }
                                                     },
                                                     "required": [
@@ -14442,6 +15046,7 @@
                                                 },
                                                 "code_page": {
                                                     "nullable": true,
+                                                    "description": "Presentation metadata for the code page, or null. Present only when enabled.",
                                                     "type": "object",
                                                     "properties": {
                                                         "brand_name": {
@@ -14516,7 +15121,7 @@
                                                     "type": "integer",
                                                     "minimum": 0,
                                                     "maximum": 9007199254740991,
-                                                    "description": "Current attempt number; 0 after terminal failure",
+                                                    "description": "Public attempt number. It can be zero after terminal failure even when attempts ran. It can differ from purchase.code_request.attempt.",
                                                     "example": 1
                                                 },
                                                 "max_attempts": {
@@ -14556,6 +15161,136 @@
                                         "code_request"
                                     ],
                                     "additionalProperties": false
+                                },
+                                "examples": {
+                                    "pending": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "PENDING",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": "2024-11-19T07:50:10.000Z",
+                                                "retry_after": 10,
+                                                "status": "pending",
+                                                "attempt": 1
+                                            }
+                                        }
+                                    },
+                                    "success": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "SUCCESS",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": {
+                                                    "code": "12345",
+                                                    "password": null,
+                                                    "received_at": "2024-11-19T07:50:00.000Z"
+                                                },
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "success",
+                                                "attempt": 1
+                                            }
+                                        }
+                                    },
+                                    "expired": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "EXPIRED",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "failed",
+                                                "attempt": 0
+                                            }
+                                        }
+                                    },
+                                    "failed": {
+                                        "value": {
+                                            "purchase": {
+                                                "id": 12345,
+                                                "country_code": "US",
+                                                "emoji": "🇺🇸",
+                                                "display_name": {
+                                                    "ru": "США",
+                                                    "en": "United States"
+                                                },
+                                                "phone_number": "+12025550123",
+                                                "price": {
+                                                    "amount": "3.50",
+                                                    "currency_code": "USD"
+                                                },
+                                                "status": "PENDING",
+                                                "purchase_type": "SINGLE",
+                                                "purchase_source": "API",
+                                                "verification": null,
+                                                "created_at": "2024-11-19T07:50:00.000Z",
+                                                "code_page": null
+                                            },
+                                            "code_request": {
+                                                "max_attempts": 18,
+                                                "next_attempt_at": null,
+                                                "retry_after": null,
+                                                "status": "failed",
+                                                "attempt": 0
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -14746,7 +15481,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -14760,7 +15495,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -14774,7 +15509,7 @@
                                 "type": "object",
                                 "properties": {
                                     "callback_url": {
-                                        "description": "URL to receive webhook notification when code is received. POST request will be sent with either `WebhookSuccessPayload` or `WebhookFailedPayload`.\n\n**Retry policy.** If your endpoint does not return HTTP 200, webhook will be retried up to 3 times with delays: immediately, after 10 seconds, after 30 seconds. Any non-200 response triggers retry.",
+                                        "description": "Public HTTPS URL for `WebhookSuccessPayload` or `WebhookFailedPayload`. Set it on the first accepted request. Duplicates keep the original URL.",
                                         "example": "https://example.com/webhooks/code-received",
                                         "type": "string",
                                         "format": "uri"
@@ -14790,12 +15525,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchasesByHash.requestVerificationCode(\"purchase-hash\", {})\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.purchasesByHash.requestVerificationCode(\"purchase-hash\", {})\nconsole.log(result.purchase.id, result.code_request.status)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases_by_hash.request_verification_code(\"purchase-hash\")\n    print(result)"
+                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.purchases_by_hash.request_verification_code(\"purchase-hash\")\n    print(result.purchase.id, result.code_request.status)"
                     }
                 ]
             }
@@ -14803,7 +15538,7 @@
         "/v1/webhooks/test": {
             "post": {
                 "summary": "Test webhook endpoint",
-                "description": "Sends a test webhook to the specified URL and returns the result.\n\n**Use case.** Verify your webhook endpoint is correctly configured before using it in production.\n\n**Payload types:**\n- `success` - simulates successful code retrieval with verification data\n- `failed` - simulates failed code retrieval with error message\n\n**Your endpoint must return HTTP 200** to indicate successful receipt.\n\n**Testing tool.** Use https://webhook.site to get a temporary URL for testing.\n\n**No persistence.** Test webhooks are not stored in delivery history.",
+                "description": "Sends one synthetic retail event where this route is enabled. The production public gateway blocks it. Use `success` or `failed`. There is no bulk test payload. HTTP 200 from the API can contain `success: false`. `http_code` is the callback endpoint status and can be absent on transport failure. Test deliveries are neither stored nor retried.",
                 "tags": [
                     "Webhooks"
                 ],
@@ -14821,7 +15556,7 @@
                                             "example": true
                                         },
                                         "http_code": {
-                                            "description": "HTTP status code returned by your endpoint.",
+                                            "description": "HTTP status returned by the callback endpoint, if it responded.",
                                             "example": 200,
                                             "type": "integer",
                                             "minimum": -9007199254740991,
@@ -15087,7 +15822,7 @@
                                                     "domain": "getmytg.api",
                                                     "metadata": {
                                                         "retry_after_seconds": "60",
-                                                        "scope": "api",
+                                                        "scope": "api_key",
                                                         "docs": "https://api.getmytg.com/docs#tag/webhooks/POST/v1/webhooks/test"
                                                     }
                                                 }
@@ -15132,12 +15867,12 @@
                                     "url": {
                                         "type": "string",
                                         "format": "uri",
-                                        "description": "Webhook endpoint URL. Must be a valid URL.",
+                                        "description": "Public HTTPS callback URL up to 2048 characters, without embedded credentials. Redirects are not followed.",
                                         "example": "https://example.com/webhooks/handler"
                                     },
                                     "type": {
                                         "default": "success",
-                                        "description": "Webhook payload type to send: `success` or `failed`.",
+                                        "description": "Synthetic retail payload type. Defaults to `success` when omitted over HTTP. Pass `success` or `failed` explicitly in the SDK.",
                                         "example": "success",
                                         "type": "string",
                                         "enum": [
@@ -15159,12 +15894,12 @@
                                     "url": {
                                         "type": "string",
                                         "format": "uri",
-                                        "description": "Webhook endpoint URL. Must be a valid URL.",
+                                        "description": "Public HTTPS callback URL up to 2048 characters, without embedded credentials. Redirects are not followed.",
                                         "example": "https://example.com/webhooks/handler"
                                     },
                                     "type": {
                                         "default": "success",
-                                        "description": "Webhook payload type to send: `success` or `failed`.",
+                                        "description": "Synthetic retail payload type. Defaults to `success` when omitted over HTTP. Pass `success` or `failed` explicitly in the SDK.",
                                         "example": "success",
                                         "type": "string",
                                         "enum": [
@@ -15186,12 +15921,12 @@
                                     "url": {
                                         "type": "string",
                                         "format": "uri",
-                                        "description": "Webhook endpoint URL. Must be a valid URL.",
+                                        "description": "Public HTTPS callback URL up to 2048 characters, without embedded credentials. Redirects are not followed.",
                                         "example": "https://example.com/webhooks/handler"
                                     },
                                     "type": {
                                         "default": "success",
-                                        "description": "Webhook payload type to send: `success` or `failed`.",
+                                        "description": "Synthetic retail payload type. Defaults to `success` when omitted over HTTP. Pass `success` or `failed` explicitly in the SDK.",
                                         "example": "success",
                                         "type": "string",
                                         "enum": [
@@ -15213,12 +15948,12 @@
                     {
                         "lang": "javascript",
                         "label": "JavaScript SDK",
-                        "source": "import Gmt from 'gmt-typescript-sdk'\n\nconst client = new Gmt()\nconst result = await client.webhooks.test({ type: \"success\", url: \"https://example.com/webhooks/gmt\" })\nconsole.log(result)"
+                        "source": "import Gmt from 'gmt-typescript-sdk'\n\n// Use a base URL where the webhook test route is available.\nconst client = new Gmt({ baseURL: \"https://api.example.com\" })\nconst result = await client.webhooks.test({ type: \"success\", url: \"https://example.com/webhooks/gmt\" })\nconsole.log(result.success, result.http_code)"
                     },
                     {
                         "lang": "python",
                         "label": "Python SDK",
-                        "source": "from gmt import Gmt\n\nwith Gmt() as client:\n    result = client.webhooks.test(type=\"success\", url=\"https://example.com/webhooks/gmt\")\n    print(result)"
+                        "source": "from gmt import Gmt\n\n# Use a base URL where the webhook test route is available.\nwith Gmt(base_url=\"https://api.example.com\") as client:\n    result = client.webhooks.test(type=\"success\", url=\"https://example.com/webhooks/gmt\")\n    print(result.success, result.http_code)"
                     }
                 ]
             }
