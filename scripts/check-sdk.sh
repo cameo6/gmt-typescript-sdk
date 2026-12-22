@@ -20,7 +20,7 @@ sh scripts/sdk/generate.sh javascript "$work/build"
 archive=$(npm pack "$work/build/javascript/dist" --ignore-scripts --pack-destination "$work")
 cp tests/sdk-compat/run.py tests/sdk-compat/javascript.test.mjs tests/sdk-compat/types.mts "$work/compat/"
 npm install --prefix "$work/compat" --registry=https://registry.npmjs.org --ignore-scripts --no-audit --no-fund \
-  "$work/$archive" typescript@5.9.3
+  "$work/$archive" typescript@5.9.3 "@types/node@$(node -p "require('./package.json').devDependencies['@types/node']")"
 
 python3 tests/sdk-compat/check-examples.py "$work/build/openapi.json" "$work/compat"
 "$work/compat/node_modules/.bin/tsc" --noEmit --strict --target ES2022 --module NodeNext --skipLibCheck \

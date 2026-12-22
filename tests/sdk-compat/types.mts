@@ -40,6 +40,13 @@ export async function purchaseResponseTypes(client: Gmt) {
   return { brand, status }
 }
 
+export async function bulkResponseTypes(client: Gmt) {
+  const order = await client.purchases.bulk.retrieve(123)
+  const legacy: Pick<typeof order, 'delivered_quantity'> = {}
+  const delivered: number | undefined = order.delivered_quantity
+  return { legacy, delivered }
+}
+
 export async function downloadArchive(client: Gmt): Promise<ArrayBuffer> {
   const response: Response = await client.purchases.bulk.download(123)
 
