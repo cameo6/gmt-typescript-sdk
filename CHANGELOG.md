@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.37.7
+
+- Add `delivered_quantity` to bulk purchase status responses. The count includes accounts that were later refunded.
+
 ## 0.37.6
 
 - Update development dependencies and the TypeScript build configuration.

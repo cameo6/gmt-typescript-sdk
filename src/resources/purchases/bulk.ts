@@ -187,6 +187,8 @@ export namespace BulkCreateResponse {
 }
 
 export interface BulkRetrieveResponse {
+  /** Number of accounts delivered, including any later refunded. */
+  delivered_quantity?: number;
   refunded_quantity?: number;
   /**
    * Unique ID of the bulk purchase request
