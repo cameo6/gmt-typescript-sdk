@@ -1,7 +1,7 @@
 {
     "info": {
         "title": "Get My TG API",
-        "description": "API for purchasing and managing Telegram accounts.\n\n## Authentication\n\nSend either `x-api-key` from the Telegram bot or `Authorization: Bearer <jwt>` from an active web session. A non-empty API key takes precedence. An invalid key does not fall back to a JWT in the same request.\n\nHealth, server time, the base-price country list and both purchase-by-hash operations do not require credential headers. A purchase hash grants access to the purchase. Treat it as a secret.\n\n**Errors.** `code` is the HTTP status code. `status` is an error category, such as `ALREADY_EXISTS` for some 409 responses. Look at `details[].reason` for the specific error and `fieldViolations` for invalid input. Metadata values are strings. On 429, wait the number of seconds in `Retry-After`. The `api_key` scope indicates a key quota. Catalog and purchase scopes limit concurrent requests. HTTP 503 can indicate a temporary admission or service failure and may not include `Retry-After`.",
+        "description": "API for purchasing and managing Telegram accounts.\n\n## Authentication\n\nSend either `x-api-key` from the Telegram bot or `Authorization: Bearer <jwt>` from an active web session. A non-empty API key takes precedence. An invalid key does not fall back to a JWT in the same request.\n\nHealth, server time, the base-price country list and both purchase-by-hash operations do not require credential headers. A purchase hash grants access to the purchase. Treat it as a secret.\n\n**Errors.** `code` is the HTTP status code. `status` is an error category, such as `ALREADY_EXISTS` for some 409 responses. Look at `details[].reason` for the specific error and `fieldViolations` for invalid input. Metadata values are strings. On 429, wait the number of seconds in `Retry-After`. The `api_key` scope indicates a key quota. Authenticated reads and writes share rolling limits across all keys and JWTs for the account. The limits are 1,000 requests in 60 minutes (`account_hour`) and 10,000 in 24 hours (`account_day`). Rejected quota checks do not extend the wait. Catalog and purchase scopes limit concurrent requests. HTTP 503 can indicate a temporary admission or service failure and may not include `Retry-After`.",
         "version": "1.1.4"
     },
     "servers": [
@@ -1381,8 +1381,17 @@
             "TooManyRequests": {
                 "description": "Rate limited",
                 "headers": {
+                    "x-should-retry": {
+                        "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                        "schema": {
+                            "type": "string",
+                            "enum": [
+                                "false"
+                            ]
+                        }
+                    },
                     "Retry-After": {
-                        "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                        "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                         "schema": {
                             "type": "integer",
                             "minimum": 1
@@ -1968,8 +1977,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -2517,8 +2535,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -3066,8 +3093,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -3497,8 +3533,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -3980,8 +4025,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -4522,8 +4576,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -4978,8 +5041,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -5496,8 +5568,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -5919,8 +6000,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -6339,8 +6429,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -6754,8 +6853,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -7115,8 +7223,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -7898,8 +8015,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -8608,8 +8734,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -9578,8 +9713,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -10183,8 +10327,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -10905,8 +11058,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -11525,8 +11687,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -11983,8 +12154,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -12593,8 +12773,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -13407,8 +13596,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -14319,8 +14517,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -14782,8 +14989,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
@@ -15841,8 +16057,17 @@
                             }
                         },
                         "headers": {
+                            "x-should-retry": {
+                                "description": "False disables automatic retries for account quotas. Schedule the next request using Retry-After.",
+                                "schema": {
+                                    "type": "string",
+                                    "enum": [
+                                        "false"
+                                    ]
+                                }
+                            },
                             "Retry-After": {
-                                "description": "Seconds to wait before retrying. Concurrency limits are separate from the API key minute quota.",
+                                "description": "Seconds to wait before retrying. For quota errors this is the longest wait across the exhausted key and account limits.",
                                 "schema": {
                                     "type": "integer",
                                     "minimum": 1
